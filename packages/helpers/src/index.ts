@@ -1,3 +1,4 @@
+// Pilot test: a later change in a package. Never merged.
 export * from "./product";
 export * from "./category";
 export * from "./ui-interfaces";
