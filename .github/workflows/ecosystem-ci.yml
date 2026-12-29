@@ -1,11 +1,15 @@
 # Tests the templates that live in their own repositories against the packages
 # of this checkout. Advisory: not a required check. A PR gets the report as a
 # comment, with a link that opens an issue in the template repository.
+#
+# A break that is wanted passes: the PR has the label accept-template-break,
+# and an open issue in the template repository links the PR.
 name: Ecosystem CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    # A label can accept a break, so a change of the labels runs it again.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - "packages/**"
       - "scripts/ecosystem-ci/**"
@@ -39,9 +43,11 @@ jobs:
     name: Templates
     timeout-minutes: 30
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # The report reads the labels of pull requests.
+      pull-requests: read
     env:
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
       TURBO_TELEMETRY_DISABLED: 1
       DO_NOT_TRACK: 1
       SUITE: ${{ inputs.suite }}
@@ -54,20 +60,34 @@ jobs:
             exit 1
           fi
 
+      # This job runs the code of other repositories. So the checkout keeps no
+      # token, and a secret is only in the step that needs it.
       - name: Check out code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/setup
 
       # postinstall skips the package build on CI.
       - name: Build the packages
         id: build
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
         run: pnpm exec turbo run build --filter='./packages/*'
 
       # A template branch may need the packages of this checkout. So it does
       # not run on its own first: its own CI is red until those are released.
       - name: Run the suites
-        run: pnpm run ecosystem-ci $SUITE ${BRANCH:+--branch "$BRANCH" --no-verify}
+        run: pnpm run ecosystem-ci $SUITE ${BRANCH:+--branch "$BRANCH" --no-verify} --no-report
+
+      # Decides red or green. The token is for the labels and for the issues
+      # of the template repositories: an accepted break does not fail the run.
+      - name: Write the report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm run ecosystem-ci:report
 
       # The runner writes comment.md. A step that fails before it leaves none.
       - name: Keep the PR comment

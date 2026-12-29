@@ -28,6 +28,7 @@ pnpm run ecosystem-ci vue-starter-template --from-dir ../vue-starter-template
 - `--branch` tests another branch of the template repository.
 - `--from-dir` copies a local checkout in place of a clone.
 - `--no-verify` skips the run of the template as it is.
+- `--no-report` only writes `report.json`. `pnpm run ecosystem-ci:report` then writes the report. CI runs the two as separate steps.
 - `--workspace` sets the working directory. The default is a folder in the system temp directory.
 
 ## Add a template
@@ -49,6 +50,24 @@ A pull request gets the report as one comment:
 - When a step before the suites fails, such as the package build, the comment says so.
 - A second job posts it. The job that runs the code of the pull request has no write access.
 - A pull request from a fork gets no comment, because its token is read-only. Its report stays in the job summary.
+
+### A break that is wanted
+
+A change may break a template on purpose. The check then passes when both are true:
+
+- The template repository has an open issue for the pull request. Its title starts with `Adapt to <owner>/<name>#<number>`. The button in the comment opens it with that title.
+- The pull request has the label `accept-template-break`. Adding the label starts the check again.
+
+The comment shows which of the two is still missing. More to know:
+
+- The break stays accepted while the issue is open. So a later pull request is not blamed for a break that is already on `main`, and the nightly run opens no second issue.
+- Close the issue when the template follows. The check is strict again from then on.
+- Only the title counts. An issue that names the pull request in its text does not accept anything.
+- While a break is accepted, a new break of the same template is not caught.
+- Only a template that is green on its own can be accepted. A failed import check cannot.
+- The step that writes the report reads the labels and the issues with the token of the job. The step that runs the templates has no token.
+
+### A template branch
 
 A run by hand takes a branch of the template repository. Use it for a template branch that follows a breaking change, and start the run on the branch of the pull request:
 

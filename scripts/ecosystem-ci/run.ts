@@ -4,32 +4,15 @@ import * as path from "node:path";
 import {
   defaultWorkspace,
   importPackages,
-  isGreen,
   packPackages,
-  type PullRequest,
-  renderComment,
-  renderReport,
+  report,
   type RunOptions,
   suites,
 } from "./utils";
 
-/** The pull request of this run, from the event GitHub Actions gives the job. */
-function pullRequest(): PullRequest | undefined {
-  const eventPath = process.env.GITHUB_EVENT_PATH;
-  if (!eventPath || !fs.existsSync(eventPath)) return undefined;
-  const pr = JSON.parse(fs.readFileSync(eventPath, "utf8")).pull_request;
-  return (
-    pr && {
-      ref: `${process.env.GITHUB_REPOSITORY}#${pr.number}`,
-      title: pr.title,
-      url: pr.html_url,
-    }
-  );
-}
-
 /**
  * pnpm run ecosystem-ci [suite...] [--branch <name>] [--from-dir <path>]
- *   [--no-verify] [--workspace <dir>]
+ *   [--no-verify] [--no-report] [--workspace <dir>]
  *
  * Without a suite name every file in ./suites runs.
  */
@@ -82,27 +65,13 @@ async function main(): Promise<void> {
     await suite.test(options);
   }
 
-  const pr = pullRequest();
-  const ref = process.env.GITHUB_REF_NAME;
-  const source = pr ? "this PR" : ref ? `\`${ref}\`` : undefined;
-  const report = renderReport(options.packages, source);
-  fs.writeFileSync(path.join(workspace, "report.md"), report);
   fs.writeFileSync(
     path.join(workspace, "report.json"),
     JSON.stringify({ packages: options.packages, suites }, null, 2),
   );
-  if (process.env.GITHUB_STEP_SUMMARY) {
-    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
-  }
-  if (pr) {
-    const run = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
-    fs.writeFileSync(
-      path.join(workspace, "comment.md"),
-      renderComment(options.packages, pr, run),
-    );
-  }
-  console.log(`\n${report}\nReport: ${path.join(workspace, "report.md")}`);
-  process.exitCode = suites.every(isGreen) ? 0 : 1;
+  // In CI the report is its own step. It has a token, and this one runs the
+  // code of the templates.
+  process.exitCode = args.includes("--no-report") ? 0 : report(workspace);
 }
 
 main().catch((error) => {

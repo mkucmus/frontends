@@ -1,8 +1,13 @@
-import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { AS_IT_IS, defaultWorkspace, type Suite } from "./utils";
+import {
+  AS_IT_IS,
+  defaultWorkspace,
+  gh,
+  isAccepted,
+  type Suite,
+} from "./utils";
 
 /**
  * Tells a template repository about the last run: opens an issue when the
@@ -16,14 +21,6 @@ import { AS_IT_IS, defaultWorkspace, type Suite } from "./utils";
 
 const source = process.env.GITHUB_REPOSITORY ?? "shopware/frontends";
 const TITLE = `Ecosystem CI: red with the packages of ${source}`;
-
-function gh(...args: string[]): string {
-  const result = spawnSync("gh", args, { encoding: "utf8" });
-  if (result.status !== 0) {
-    throw new Error(`gh ${args.join(" ")}\n${result.stderr}`);
-  }
-  return result.stdout;
-}
 
 function main(): void {
   const flag = process.argv.indexOf("--workspace");
@@ -47,8 +44,13 @@ function main(): void {
     `${fs.readFileSync(path.join(workspace, "report.md"), "utf8")}\nRun: ${run}\n`,
   );
 
-  for (const { repo, steps, verified } of suites) {
+  for (const suite of suites) {
+    const { repo, steps, verified } = suite;
     if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) continue;
+    if (isAccepted(suite)) {
+      console.log(`${repo}: ${suite.acceptance?.issue} tracks the break.`);
+      continue;
+    }
     const failed = steps.filter((step) => !step.ok);
     // Red on its own: the repository's own CI already says that.
     // Not run on its own: nothing shows that the packages broke it.
