@@ -40,7 +40,7 @@ export type UseUserReturn = {
   /**
    * Indicates if the user is logged in
    */
-  isLoggedIn: ComputedRef<boolean>;
+  isSignedIn: ComputedRef<boolean>;
   /**
    * Indicates if the user is logged in as a customer (not a guest)
    */
@@ -332,7 +332,7 @@ export function useUser(): UseUserReturn {
     login,
     register,
     user,
-    isLoggedIn,
+    isSignedIn: isLoggedIn,
     isCustomerSession,
     isGuestSession,
     refreshUser,
