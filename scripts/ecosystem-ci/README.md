@@ -65,7 +65,9 @@ The comment shows which of the two is still missing. More to know:
 - Only the title counts. An issue that names the pull request in its text does not accept anything.
 - While a break is accepted, a new break of the same template is not caught.
 - Only a template that is green on its own can be accepted. A failed import check cannot.
+- An issue that is opened after the label starts nothing, because it is in another repository. Run the check again then. The comment links the run.
 - The step that writes the report reads the labels and the issues with the token of the job. The step that runs the templates has no token.
+- The job needs `pull-requests: read` and `issues: read`. Without `issues: read` GitHub answers with an empty list of issues and no error, so no break is ever accepted.
 
 ### A template branch
 
