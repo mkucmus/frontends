@@ -82,7 +82,7 @@ jobs:
               reason="The packages of this PR do not build, so no template was tested."
             fi
             mkdir -p "$(dirname "$file")"
-            printf '%s\n## Ecosystem CI: did not run\n\n%s\n\n[Full run](%s)\n' \
+            printf '%s\n## ⚠️ Ecosystem CI: did not run\n\n%s\n\n---\n\n<sub>[Full run](%s)</sub>\n' \
               '<!-- ecosystem-ci -->' "$reason" \
               "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$file"
             tail -n +2 "$file" >> "$GITHUB_STEP_SUMMARY"
@@ -125,13 +125,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          RESULT: ${{ needs.templates.result }}
         run: |
           id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
             --jq '.[] | select(.user.type == "Bot" and (.body | startswith("<!-- ecosystem-ci -->"))) | .id' | head -n 1)
           if [ -n "$id" ]; then
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@comment.md > /dev/null
             echo "Updated the comment."
-          elif grep -q '^## Ecosystem CI: passed' comment.md; then
+          elif [ "$RESULT" = "success" ]; then
             echo "Green, and no comment to update."
           else
             gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@comment.md > /dev/null
