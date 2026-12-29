@@ -19,11 +19,11 @@ on:
         required: false
         default: ""
       branch:
-        description: "Branch of the template repository to test. Empty uses the branch the suite names."
+        description: "Branch of the template repository to test. It does not run on its own first. Empty uses the branch the suite names."
         required: false
         default: ""
       notify:
-        description: "Open or close the issue in the template repository, as the nightly run does."
+        description: "Open or close the issue in the template repository, as the nightly run does. Not with a branch."
         type: boolean
         default: false
 
@@ -64,8 +64,10 @@ jobs:
         id: build
         run: pnpm exec turbo run build --filter='./packages/*'
 
+      # A template branch may need the packages of this checkout. So it does
+      # not run on its own first: its own CI is red until those are released.
       - name: Run the suites
-        run: pnpm run ecosystem-ci $SUITE ${BRANCH:+--branch "$BRANCH"}
+        run: pnpm run ecosystem-ci $SUITE ${BRANCH:+--branch "$BRANCH" --no-verify}
 
       # The runner writes comment.md. A step that fails before it leaves none.
       - name: Keep the PR comment
@@ -97,7 +99,7 @@ jobs:
       # Needs a token that can write issues in the template repositories.
       # Without the secret the step does nothing.
       - name: Tell the template repositories
-        if: ${{ always() && (github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ always() && (github.event_name == 'schedule' || (inputs.notify && inputs.branch == '')) }}
         env:
           GH_TOKEN: ${{ secrets.ECOSYSTEM_CI_TOKEN }}
         run: pnpm run ecosystem-ci:notify

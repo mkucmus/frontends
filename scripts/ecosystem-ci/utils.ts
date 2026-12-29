@@ -48,7 +48,13 @@ export type Step = {
   tail: string;
 };
 
-export type Suite = { name: string; repo?: string; steps: Step[] };
+export type Suite = {
+  name: string;
+  repo?: string;
+  /** The repository ran as it is first. */
+  verified?: boolean;
+  steps: Step[];
+};
 
 export type PullRequest = {
   /** `owner/name#123`. */
@@ -234,7 +240,12 @@ export async function runInRepo(
     .split("/")
     .pop() as string;
   const dir = path.join(options.workspace, name);
-  const suite: Suite = { name, repo: options.repo, steps: [] };
+  const suite: Suite = {
+    name,
+    repo: options.repo,
+    verified: options.verify,
+    steps: [],
+  };
   suites.push(suite);
   const step = async (
     phase: string,
@@ -413,6 +424,7 @@ function errorLines(step: Step, max = 10): string[] {
 function brokenByPackages(suite: Suite): boolean {
   return (
     /^[\w.-]+\/[\w.-]+$/.test(suite.repo ?? "") &&
+    !!suite.verified &&
     !isGreen(suite) &&
     suite.steps.every((step) => step.ok || step.phase === WITH_PACKAGES)
   );
@@ -471,11 +483,12 @@ export function renderReport(packages: Packages): string {
   const cell = (suite: Suite, phase: string) => {
     const steps = suite.steps.filter((step) => step.phase === phase);
     const failed = steps.filter((step) => !step.ok);
-    if (!steps.length)
-      return suite.repo && phase === WITH_PACKAGES ? "not run" : "-";
-    return failed.length
-      ? `**failed**: ${failed.map((step) => `\`${step.name}\``).join(", ")}`
-      : "passed";
+    if (failed.length) {
+      return `**failed**: ${failed.map((step) => `\`${step.name}\``).join(", ")}`;
+    }
+    const skipped = phase === AS_IT_IS ? !suite.verified : !steps.length;
+    if (suite.repo && skipped) return "not run";
+    return steps.length ? "passed" : "-";
   };
   const lines = [
     `## Ecosystem CI: ${suites.every(isGreen) ? "passed" : "failed"}`,
@@ -493,10 +506,12 @@ export function renderReport(packages: Packages): string {
   ];
   const blocks = suites.flatMap((suite) => {
     const failed = suite.steps.filter((step) => !step.ok);
-    const verdict =
-      failed[0]?.phase === AS_IT_IS
-        ? `\`${suite.repo}\` is red on its own. This checkout did not break it.`
-        : `\`${suite.repo}\` is green on its own and red with the packages of this checkout.`;
+    let verdict = `\`${suite.repo}\` is green on its own and red with the packages of this checkout.`;
+    if (failed[0]?.phase === AS_IT_IS) {
+      verdict = `\`${suite.repo}\` is red on its own. This checkout did not break it.`;
+    } else if (!suite.verified) {
+      verdict = `\`${suite.repo}\` is red with the packages of this checkout. It did not run on its own first.`;
+    }
     return [
       ...(failed.length && suite.repo ? [verdict] : []),
       ...failed.map((step) =>
