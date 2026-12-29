@@ -13,7 +13,7 @@ The suite format and the flow follow [vite-ecosystem-ci](https://github.com/vite
    - Overrides every `@shopware/*` package with the packed one, installs again, and runs build and test again.
    - Checks that the install has one copy of every `@shopware/*` package.
 
-The report goes to the job summary. Locally it is `report.md` in the workspace.
+The report goes to the job summary, and to a comment on the pull request. Locally it is `report.md` in the workspace.
 
 ## Run it
 
@@ -41,5 +41,13 @@ Add `suites/<template id>.ts`. The template repository needs:
 ## In CI
 
 `.github/workflows/ecosystem-ci.yml` runs the suites for pull requests that change `packages/**`, every night, and by hand.
+
+A pull request gets the report as one comment:
+
+- It lists the errors of each failed step. A later run updates the same comment. A green run posts no new one.
+- When the change breaks a template that is green on its own, the comment has a button. It opens an issue in the template repository, filled in with the errors and a link to the pull request.
+- When a step before the suites fails, such as the package build, the comment says so.
+- A second job posts it. The job that runs the code of the pull request has no write access.
+- A pull request from a fork gets no comment, because its token is read-only. Its report stays in the job summary.
 
 The nightly run opens an issue in the template repository when the template is red with the packages of `main`. It closes the issue when the run is green again. That needs the secret `ECOSYSTEM_CI_TOKEN` with write access to the issues there.

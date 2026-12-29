@@ -50,8 +50,25 @@ export type Step = {
 
 export type Suite = { name: string; repo?: string; steps: Step[] };
 
+export type PullRequest = {
+  /** `owner/name#123`. */
+  ref: string;
+  title: string;
+  url: string;
+};
+
 export const AS_IT_IS = "as it is";
 export const WITH_PACKAGES = "with the packages of this checkout";
+
+/** GitHub takes 65536 characters in a comment or an issue body. */
+const REPORT_LIMIT = 50_000;
+
+/** A static image, so no repository name goes to the badge service. */
+const ISSUE_BUTTON =
+  "https://img.shields.io/badge/Open%20an%20issue-1f883d?style=for-the-badge&logo=github";
+
+/** First line of the PR comment. The workflow finds its own comment by it. */
+const COMMENT_MARKER = "<!-- ecosystem-ci -->";
 
 export const suites: Suite[] = [];
 
@@ -376,6 +393,79 @@ export function isGreen(suite: Suite): boolean {
   return suite.steps.every((step) => step.ok);
 }
 
+/** The lines of a failed step that say what broke. */
+function errorLines(step: Step, max = 10): string[] {
+  const lines = [
+    ...new Set(
+      step.tail
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean),
+    ),
+  ];
+  const errors = lines.filter((line) => /error|\bFAIL\b|ERR_/i.test(line));
+  return (errors.length ? errors : lines.slice(-5))
+    .slice(0, max)
+    .map((line) => line.slice(0, 240));
+}
+
+/** Green on its own and red with the packages: the change broke it. */
+function brokenByPackages(suite: Suite): boolean {
+  return (
+    /^[\w.-]+\/[\w.-]+$/.test(suite.repo ?? "") &&
+    !isGreen(suite) &&
+    suite.steps.every((step) => step.ok || step.phase === WITH_PACKAGES)
+  );
+}
+
+/** A link that opens a filled-in issue in the template repository. */
+function issueUrl(suite: Suite, pr: PullRequest, run: string): string {
+  const failed = suite.steps.filter((step) => !step.ok);
+  const body = [
+    "### Problem",
+    "",
+    `- The packages of ${pr.url} break this template.`,
+    `- Failed: ${failed.map((step) => `\`${step.name}\``).join(", ")}`,
+    `- Run: ${run}`,
+    "",
+    "### Errors",
+    "",
+    "```text",
+    ...failed.flatMap((step) => errorLines(step)).slice(0, 10),
+    "```",
+  ].join("\n");
+  const query = new URLSearchParams({
+    title: `Adapt to ${pr.ref}: ${pr.title}`,
+    body,
+  });
+  return `https://github.com/${suite.repo}/issues/new?${query}`;
+}
+
+/** The report as a PR comment: what broke, and what to do about it. */
+export function renderComment(
+  packages: Packages,
+  pr: PullRequest,
+  run: string,
+): string {
+  const lines = [COMMENT_MARKER, renderReport(packages)];
+  const broken = suites.filter(brokenByPackages);
+  if (broken.length) {
+    lines.push(
+      "### What now",
+      "",
+      "- The change should not break a template: fix it in this PR.",
+      "- The change is wanted, so the template has to follow: open an issue there. The errors and a link to this PR are filled in.",
+      ...broken.map(
+        (suite) =>
+          `  - \`${suite.repo}\`: [![Open an issue](${ISSUE_BUTTON})](${issueUrl(suite, pr, run)})`,
+      ),
+      "",
+    );
+  }
+  lines.push(`[Full run](${run})`);
+  return `${lines.join("\n")}\n`;
+}
+
 /** The run in the shape of a job summary, a PR comment or an issue body. */
 export function renderReport(packages: Packages): string {
   const cell = (suite: Suite, phase: string) => {
@@ -401,29 +491,41 @@ export function renderReport(packages: Packages): string {
         `| ${suite.name} | ${cell(suite, AS_IT_IS)} | ${cell(suite, WITH_PACKAGES)} |`,
     ),
   ];
-  for (const suite of suites) {
+  const blocks = suites.flatMap((suite) => {
     const failed = suite.steps.filter((step) => !step.ok);
-    if (!failed.length) continue;
-    if (suite.repo) {
-      lines.push(
-        "",
-        failed[0].phase === AS_IT_IS
-          ? `\`${suite.repo}\` is red on its own. This checkout did not break it.`
-          : `\`${suite.repo}\` is green on its own and red with the packages of this checkout.`,
-      );
+    const verdict =
+      failed[0]?.phase === AS_IT_IS
+        ? `\`${suite.repo}\` is red on its own. This checkout did not break it.`
+        : `\`${suite.repo}\` is green on its own and red with the packages of this checkout.`;
+    return [
+      ...(failed.length && suite.repo ? [verdict] : []),
+      ...failed.map((step) =>
+        [
+          `**${suite.name}: \`${step.name}\`, ${step.phase}**`,
+          "",
+          "````text",
+          ...errorLines(step),
+          "````",
+          "",
+          "<details><summary>The end of the output</summary>",
+          "",
+          "````text",
+          step.tail.slice(-2000),
+          "````",
+          "",
+          "</details>",
+        ].join("\n"),
+      ),
+    ];
+  });
+  let size = lines.join("\n").length;
+  for (const block of blocks) {
+    size += block.length;
+    if (size > REPORT_LIMIT) {
+      lines.push("", "More steps failed. The full run has them.");
+      break;
     }
-    for (const step of failed) {
-      lines.push(
-        "",
-        `<details><summary>${suite.name}: ${step.name}, ${step.phase}</summary>`,
-        "",
-        "````",
-        step.tail,
-        "````",
-        "",
-        "</details>",
-      );
-    }
+    lines.push("", block);
   }
   return `${lines.join("\n")}\n`;
 }
