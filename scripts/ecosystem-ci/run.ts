@@ -82,7 +82,10 @@ async function main(): Promise<void> {
     await suite.test(options);
   }
 
-  const report = renderReport(options.packages);
+  const pr = pullRequest();
+  const ref = process.env.GITHUB_REF_NAME;
+  const source = pr ? "this PR" : ref ? `\`${ref}\`` : undefined;
+  const report = renderReport(options.packages, source);
   fs.writeFileSync(path.join(workspace, "report.md"), report);
   fs.writeFileSync(
     path.join(workspace, "report.json"),
@@ -91,7 +94,6 @@ async function main(): Promise<void> {
   if (process.env.GITHUB_STEP_SUMMARY) {
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
   }
-  const pr = pullRequest();
   if (pr) {
     const run = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
     fs.writeFileSync(

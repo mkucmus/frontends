@@ -71,10 +71,13 @@ const REPORT_LIMIT = 50_000;
 
 /** A static image, so no repository name goes to the badge service. */
 const ISSUE_BUTTON =
-  "https://img.shields.io/badge/Open%20an%20issue-1f883d?style=for-the-badge&logo=github";
+  "https://img.shields.io/badge/Open%20an%20issue-1f883d?logo=github&logoColor=white";
 
 /** First line of the PR comment. The workflow finds its own comment by it. */
 const COMMENT_MARKER = "<!-- ecosystem-ci -->";
+
+/** The suite that imports every package in an empty project. */
+const IMPORT_CHECK = "packages in an empty project";
 
 export const suites: Suite[] = [];
 
@@ -353,7 +356,7 @@ function jsEntries(manifest: {
  * there.
  */
 export async function importPackages(options: RunOptions): Promise<void> {
-  const suite: Suite = { name: "packages in an empty project", steps: [] };
+  const suite: Suite = { name: IMPORT_CHECK, steps: [] };
   suites.push(suite);
   for (const [name, { tarball }] of Object.entries(options.packages)) {
     const manifest = JSON.parse(
@@ -453,94 +456,143 @@ function issueUrl(suite: Suite, pr: PullRequest, run: string): string {
   return `https://github.com/${suite.repo}/issues/new?${query}`;
 }
 
+/** One failed step: the lines that say what broke, and the end of its output. */
+function renderStep(step: Step): string {
+  return [
+    `\`${step.name}\` failed:`,
+    "",
+    "````text",
+    ...errorLines(step),
+    "````",
+    "",
+    "<details><summary>End of the output</summary>",
+    "",
+    "````text",
+    step.tail.slice(-2000),
+    "````",
+    "",
+    "</details>",
+  ].join("\n");
+}
+
+/** The result table, and what failed in each suite. */
+function renderResults(source: string): string[] {
+  const cell = (suite: Suite, phase: string) => {
+    const steps = suite.steps.filter((step) => step.phase === phase);
+    const failed = steps.filter((step) => !step.ok);
+    if (failed.length) {
+      return `❌ ${failed.map((step) => `\`${step.name}\``).join(", ")}`;
+    }
+    const skipped = phase === AS_IT_IS ? !suite.verified : !steps.length;
+    return skipped ? "not run" : "✅";
+  };
+  const green = suites.every(isGreen);
+  const lines = [
+    `## ${green ? "✅" : "❌"} Ecosystem CI: ${green ? "passed" : "failed"}`,
+    "",
+  ];
+  const templates = suites.filter((suite) => suite.repo);
+  if (templates.length) {
+    lines.push(
+      `| Template | On its own | With the packages of ${source} |`,
+      "| :-- | :-- | :-- |",
+      ...templates.map((suite) => {
+        const name = /^[\w.-]+\/[\w.-]+$/.test(suite.repo ?? "")
+          ? `[${suite.name}](https://github.com/${suite.repo})`
+          : suite.name;
+        return `| ${name} | ${cell(suite, AS_IT_IS)} | ${cell(suite, WITH_PACKAGES)} |`;
+      }),
+      "",
+    );
+  }
+  const imports = suites.find((suite) => suite.name === IMPORT_CHECK);
+  if (imports) {
+    lines.push(
+      isGreen(imports)
+        ? "✅ Every package loads in an empty project."
+        : "❌ A package does not load in an empty project.",
+      "",
+    );
+  }
+
+  const blocks = suites.flatMap((suite) => {
+    const failed = suite.steps.filter((step) => !step.ok);
+    if (!failed.length) return [];
+    let verdict = `Green on its own, red with the packages of ${source}.`;
+    if (failed[0].phase === AS_IT_IS) {
+      verdict = `Red on its own. The packages of ${source} did not break it.`;
+    } else if (!suite.verified) {
+      verdict = `Red with the packages of ${source}. It did not run on its own first.`;
+    }
+    const heading = suite.repo
+      ? `### ${suite.name}\n\n${verdict}`
+      : `### ${suite.name[0].toUpperCase()}${suite.name.slice(1)}`;
+    return [heading, ...failed.map(renderStep)];
+  });
+  let size = lines.join("\n").length;
+  for (const block of blocks) {
+    size += block.length;
+    if (size > REPORT_LIMIT) {
+      lines.push("More steps failed. The full run has them.", "");
+      break;
+    }
+    lines.push(block, "");
+  }
+  return lines;
+}
+
+/** The packages under test, folded: they are the same in every run of a PR. */
+function renderPackages(packages: Packages): string {
+  const names = Object.entries(packages).map(
+    ([name, { version }]) => `\`${name}@${version}\``,
+  );
+  return [
+    `<details><summary>${names.length} packages under test</summary>`,
+    "",
+    names.join(", "),
+    "",
+    "</details>",
+  ].join("\n");
+}
+
+/**
+ * The run in the shape of a job summary or an issue body. `source` says where
+ * the packages come from, such as "this PR".
+ */
+export function renderReport(
+  packages: Packages,
+  source = "this checkout",
+): string {
+  return `${[...renderResults(source), renderPackages(packages)].join("\n")}\n`;
+}
+
 /** The report as a PR comment: what broke, and what to do about it. */
 export function renderComment(
   packages: Packages,
   pr: PullRequest,
   run: string,
 ): string {
-  const lines = [COMMENT_MARKER, renderReport(packages)];
+  const lines = [COMMENT_MARKER, ...renderResults("this PR")];
   const broken = suites.filter(brokenByPackages);
   if (broken.length) {
     lines.push(
       "### What now",
       "",
-      "- The change should not break a template: fix it in this PR.",
-      "- The change is wanted, so the template has to follow: open an issue there. The errors and a link to this PR are filled in.",
-      ...broken.map(
-        (suite) =>
-          `  - \`${suite.repo}\`: [![Open an issue](${ISSUE_BUTTON})](${issueUrl(suite, pr, run)})`,
-      ),
+      "- **The break is not wanted:** fix it in this PR.",
+      "- **The change is wanted:** the template has to follow. Open an issue there. The errors and a link to this PR are filled in.",
       "",
+      ...broken.flatMap((suite) => [
+        `[![Open an issue](${ISSUE_BUTTON})](${issueUrl(suite, pr, run)}) in \`${suite.repo}\``,
+        "",
+      ]),
     );
   }
-  lines.push(`[Full run](${run})`);
-  return `${lines.join("\n")}\n`;
-}
-
-/** The run in the shape of a job summary, a PR comment or an issue body. */
-export function renderReport(packages: Packages): string {
-  const cell = (suite: Suite, phase: string) => {
-    const steps = suite.steps.filter((step) => step.phase === phase);
-    const failed = steps.filter((step) => !step.ok);
-    if (failed.length) {
-      return `**failed**: ${failed.map((step) => `\`${step.name}\``).join(", ")}`;
-    }
-    const skipped = phase === AS_IT_IS ? !suite.verified : !steps.length;
-    if (suite.repo && skipped) return "not run";
-    return steps.length ? "passed" : "-";
-  };
-  const lines = [
-    `## Ecosystem CI: ${suites.every(isGreen) ? "passed" : "failed"}`,
+  lines.push(
+    "---",
     "",
-    `Packages under test: ${Object.entries(packages)
-      .map(([name, { version }]) => `\`${name}@${version}\``)
-      .join(", ")}`,
+    renderPackages(packages),
     "",
-    `| Suite | As it is | With the packages of this checkout |`,
-    "| --- | --- | --- |",
-    ...suites.map(
-      (suite) =>
-        `| ${suite.name} | ${cell(suite, AS_IT_IS)} | ${cell(suite, WITH_PACKAGES)} |`,
-    ),
-  ];
-  const blocks = suites.flatMap((suite) => {
-    const failed = suite.steps.filter((step) => !step.ok);
-    let verdict = `\`${suite.repo}\` is green on its own and red with the packages of this checkout.`;
-    if (failed[0]?.phase === AS_IT_IS) {
-      verdict = `\`${suite.repo}\` is red on its own. This checkout did not break it.`;
-    } else if (!suite.verified) {
-      verdict = `\`${suite.repo}\` is red with the packages of this checkout. It did not run on its own first.`;
-    }
-    return [
-      ...(failed.length && suite.repo ? [verdict] : []),
-      ...failed.map((step) =>
-        [
-          `**${suite.name}: \`${step.name}\`, ${step.phase}**`,
-          "",
-          "````text",
-          ...errorLines(step),
-          "````",
-          "",
-          "<details><summary>The end of the output</summary>",
-          "",
-          "````text",
-          step.tail.slice(-2000),
-          "````",
-          "",
-          "</details>",
-        ].join("\n"),
-      ),
-    ];
-  });
-  let size = lines.join("\n").length;
-  for (const block of blocks) {
-    size += block.length;
-    if (size > REPORT_LIMIT) {
-      lines.push("", "More steps failed. The full run has them.");
-      break;
-    }
-    lines.push("", block);
-  }
+    `<sub>[Full run](${run})</sub>`,
+  );
   return `${lines.join("\n")}\n`;
 }
