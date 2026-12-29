@@ -6,10 +6,26 @@ import {
   importPackages,
   isGreen,
   packPackages,
+  type PullRequest,
+  renderComment,
   renderReport,
   type RunOptions,
   suites,
 } from "./utils";
+
+/** The pull request of this run, from the event GitHub Actions gives the job. */
+function pullRequest(): PullRequest | undefined {
+  const eventPath = process.env.GITHUB_EVENT_PATH;
+  if (!eventPath || !fs.existsSync(eventPath)) return undefined;
+  const pr = JSON.parse(fs.readFileSync(eventPath, "utf8")).pull_request;
+  return (
+    pr && {
+      ref: `${process.env.GITHUB_REPOSITORY}#${pr.number}`,
+      title: pr.title,
+      url: pr.html_url,
+    }
+  );
+}
 
 /**
  * pnpm run ecosystem-ci [suite...] [--branch <name>] [--from-dir <path>]
@@ -74,6 +90,14 @@ async function main(): Promise<void> {
   );
   if (process.env.GITHUB_STEP_SUMMARY) {
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
+  }
+  const pr = pullRequest();
+  if (pr) {
+    const run = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+    fs.writeFileSync(
+      path.join(workspace, "comment.md"),
+      renderComment(options.packages, pr, run),
+    );
   }
   console.log(`\n${report}\nReport: ${path.join(workspace, "report.md")}`);
   process.exitCode = suites.every(isGreen) ? 0 : 1;

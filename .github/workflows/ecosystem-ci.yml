@@ -1,5 +1,6 @@
 # Tests the templates that live in their own repositories against the packages
-# of this checkout. Advisory: not a required check.
+# of this checkout. Advisory: not a required check. A PR gets the report as a
+# comment, with a link that opens an issue in the template repository.
 name: Ecosystem CI
 
 on:
@@ -60,10 +61,38 @@ jobs:
 
       # postinstall skips the package build on CI.
       - name: Build the packages
+        id: build
         run: pnpm exec turbo run build --filter='./packages/*'
 
       - name: Run the suites
         run: pnpm run ecosystem-ci $SUITE ${BRANCH:+--branch "$BRANCH"}
+
+      # The runner writes comment.md. A step that fails before it leaves none.
+      - name: Keep the PR comment
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BUILD: ${{ steps.build.outcome }}
+        run: |
+          file="$RUNNER_TEMP/ecosystem-ci/comment.md"
+          if [ ! -f "$file" ]; then
+            reason="The run stopped before a template was tested."
+            if [ "$BUILD" = "failure" ]; then
+              reason="The packages of this PR do not build, so no template was tested."
+            fi
+            mkdir -p "$(dirname "$file")"
+            printf '%s\n## Ecosystem CI: did not run\n\n%s\n\n[Full run](%s)\n' \
+              '<!-- ecosystem-ci -->' "$reason" \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$file"
+            tail -n +2 "$file" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the PR comment
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ecosystem-ci-comment
+          path: ${{ runner.temp }}/ecosystem-ci/comment.md
+          retention-days: 1
 
       # Needs a token that can write issues in the template repositories.
       # Without the secret the step does nothing.
@@ -72,3 +101,37 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.ECOSYSTEM_CI_TOKEN }}
         run: pnpm run ecosystem-ci:notify
+
+  # Its own job: it may write to the PR, and it runs no code of the PR.
+  comment:
+    name: Comment on the PR
+    needs: templates
+    # A PR from a fork gets a read-only token. Its report stays in the run summary.
+    if: ${{ !cancelled() && needs.templates.result != 'cancelled' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Download the PR comment
+        uses: actions/download-artifact@v8
+        with:
+          name: ecosystem-ci-comment
+
+      # One comment per PR, found by its first line. A green run posts no new one.
+      - name: Post or update the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.user.type == "Bot" and (.body | startswith("<!-- ecosystem-ci -->"))) | .id' | head -n 1)
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@comment.md > /dev/null
+            echo "Updated the comment."
+          elif grep -q '^## Ecosystem CI: passed' comment.md; then
+            echo "Green, and no comment to update."
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@comment.md > /dev/null
+            echo "Posted the comment."
+          fi
