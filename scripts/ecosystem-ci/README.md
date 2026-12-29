@@ -77,3 +77,5 @@ A run by hand takes a branch of the template repository. Use it for a template b
 - The run does not open or close the nightly issue.
 
 The nightly run opens an issue in the template repository when the template is red with the packages of `main`. It closes the issue when the run is green again. That needs the secret `ECOSYSTEM_CI_TOKEN` with write access to the issues there.
+
+A failed run on `main` also notifies Slack through `failed-job-check.yml`. A run for a pull request does not. A break that is accepted does not either, because that run is green.
