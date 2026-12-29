@@ -1,0 +1,74 @@
+# Tests the templates that live in their own repositories against the packages
+# of this checkout. Advisory: not a required check.
+name: Ecosystem CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "packages/**"
+      - "scripts/ecosystem-ci/**"
+      - ".github/workflows/ecosystem-ci.yml"
+  schedule:
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Suite to run, such as vue-starter-template. Empty runs all."
+        required: false
+        default: ""
+      branch:
+        description: "Branch of the template repository to test. Empty uses the branch the suite names."
+        required: false
+        default: ""
+      notify:
+        description: "Open or close the issue in the template repository, as the nightly run does."
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  templates:
+    name: Templates
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    env:
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
+      TURBO_TELEMETRY_DISABLED: 1
+      DO_NOT_TRACK: 1
+      SUITE: ${{ inputs.suite }}
+      BRANCH: ${{ inputs.branch }}
+    steps:
+      - name: Check the inputs
+        run: |
+          if [[ ! $SUITE =~ ^[a-z0-9-]*$ || ! $BRANCH =~ ^[A-Za-z0-9._/-]*$ ]]; then
+            echo "::error::suite or branch has characters that are not allowed"
+            exit 1
+          fi
+
+      - name: Check out code
+        uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup
+
+      # postinstall skips the package build on CI.
+      - name: Build the packages
+        run: pnpm exec turbo run build --filter='./packages/*'
+
+      - name: Run the suites
+        run: pnpm run ecosystem-ci $SUITE ${BRANCH:+--branch "$BRANCH"}
+
+      # Needs a token that can write issues in the template repositories.
+      # Without the secret the step does nothing.
+      - name: Tell the template repositories
+        if: ${{ always() && (github.event_name == 'schedule' || inputs.notify) }}
+        env:
+          GH_TOKEN: ${{ secrets.ECOSYSTEM_CI_TOKEN }}
+        run: pnpm run ecosystem-ci:notify

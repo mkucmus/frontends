@@ -26,6 +26,8 @@
     "check:templates": "esno scripts/checkTemplatesManifest.ts",
     "check:cacheable-reads": "esno scripts/checkCacheableReads.ts",
     "check:e2e-test-ids": "esno scripts/checkE2eTestIds.ts",
+    "ecosystem-ci": "esno scripts/ecosystem-ci/run.ts",
+    "ecosystem-ci:notify": "esno scripts/ecosystem-ci/notify.ts",
     "format": "oxfmt --write .",
     "version": "changeset version",
     "postversion": "pnpm i && pnpm format && pnpm run versionReadme",

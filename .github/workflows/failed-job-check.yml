@@ -10,6 +10,7 @@ on:
         Audit check,
         Accessibility Check,
         E2E Starter Template,
+        Ecosystem CI,
       ]
     types: [completed]
     branches: [main, prod]

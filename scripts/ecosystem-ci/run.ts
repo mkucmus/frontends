@@ -1,0 +1,85 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+import {
+  defaultWorkspace,
+  importPackages,
+  isGreen,
+  packPackages,
+  renderReport,
+  type RunOptions,
+  suites,
+} from "./utils";
+
+/**
+ * pnpm run ecosystem-ci [suite...] [--branch <name>] [--from-dir <path>]
+ *   [--no-verify] [--workspace <dir>]
+ *
+ * Without a suite name every file in ./suites runs.
+ */
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  const take = (flag: string) => {
+    const index = args.indexOf(flag);
+    return index === -1 ? undefined : args.splice(index, 2)[1];
+  };
+  const branch = take("--branch");
+  const fromDir = take("--from-dir");
+  const workspace = path.resolve(take("--workspace") ?? defaultWorkspace());
+  const verify = !args.includes("--no-verify");
+
+  const suitesDir = path.join(__dirname, "suites");
+  const known = fs
+    .readdirSync(suitesDir)
+    .filter((file) => file.endsWith(".ts"))
+    .map((file) => file.slice(0, -3));
+  const wanted = args.filter((arg) => !arg.startsWith("--"));
+  const unknown = wanted.filter((name) => !known.includes(name));
+  if (unknown.length) {
+    throw new Error(
+      `No suite ${unknown.join(", ")}. Known: ${known.join(", ")}`,
+    );
+  }
+  const names = wanted.length ? wanted : known;
+  if (fromDir && names.length !== 1) {
+    throw new Error("--from-dir needs exactly one suite name.");
+  }
+  if (branch && !/^[\w./-]+$/.test(branch)) {
+    throw new Error(`Not a branch name: ${branch}`);
+  }
+
+  fs.mkdirSync(workspace, { recursive: true });
+  const options: RunOptions = {
+    workspace,
+    packages: packPackages(
+      path.resolve(__dirname, "../.."),
+      path.join(workspace, "tarballs"),
+    ),
+    branch,
+    fromDir: fromDir && path.resolve(fromDir),
+    verify,
+  };
+
+  await importPackages(options);
+  for (const name of names) {
+    const suite = await import(path.join(suitesDir, `${name}.ts`));
+    await suite.test(options);
+  }
+
+  const report = renderReport(options.packages);
+  fs.writeFileSync(path.join(workspace, "report.md"), report);
+  fs.writeFileSync(
+    path.join(workspace, "report.json"),
+    JSON.stringify({ packages: options.packages, suites }, null, 2),
+  );
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
+  }
+  console.log(`\n${report}\nReport: ${path.join(workspace, "report.md")}`);
+  process.exitCode = suites.every(isGreen) ? 0 : 1;
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exitCode = 2;
+});

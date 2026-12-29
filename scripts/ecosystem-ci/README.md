@@ -1,0 +1,45 @@
+# Ecosystem CI
+
+Tests the templates that live in their own repositories against the packages of this checkout. A pilot for #2941.
+
+The suite format and the flow follow [vite-ecosystem-ci](https://github.com/vitejs/vite-ecosystem-ci).
+
+## What a run does
+
+1. Packs every published package in `packages/*`, as a release would.
+2. Imports each package in an empty project. A runtime dependency that is not declared fails here.
+3. For each suite:
+   - Clones the template repository and runs it as it is: frozen install, build, test. A template that is red on its own is reported as such and not tested further.
+   - Overrides every `@shopware/*` package with the packed one, installs again, and runs build and test again.
+   - Checks that the install has one copy of every `@shopware/*` package.
+
+The report goes to the job summary. Locally it is `report.md` in the workspace.
+
+## Run it
+
+```bash
+pnpm run build --filter='./packages/*'
+pnpm run ecosystem-ci                         # every suite
+pnpm run ecosystem-ci vue-starter-template    # one suite
+pnpm run ecosystem-ci vue-starter-template --branch my-fix
+pnpm run ecosystem-ci vue-starter-template --from-dir ../vue-starter-template
+```
+
+- `--branch` tests another branch of the template repository.
+- `--from-dir` copies a local checkout in place of a clone.
+- `--no-verify` skips the run of the template as it is.
+- `--workspace` sets the working directory. The default is a folder in the system temp directory.
+
+## Add a template
+
+Add `suites/<template id>.ts`. The template repository needs:
+
+- a committed `pnpm-lock.yaml`,
+- the scripts `ecosystem-ci:build` and `ecosystem-ci:test`,
+- no `prepare`, `prepack` or `postinstall` script, when projects install it as a Nuxt layer from GitHub.
+
+## In CI
+
+`.github/workflows/ecosystem-ci.yml` runs the suites for pull requests that change `packages/**`, every night, and by hand.
+
+The nightly run opens an issue in the template repository when the template is red with the packages of `main`. It closes the issue when the run is green again. That needs the secret `ECOSYSTEM_CI_TOKEN` with write access to the issues there.
