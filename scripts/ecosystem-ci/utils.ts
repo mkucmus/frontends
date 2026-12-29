@@ -680,7 +680,7 @@ export function renderComment(
       ...open.map((suite, index) =>
         suite.acceptance?.issue
           ? `  ${index + 1}. ✅ An issue in \`${suite.repo}\` tracks this PR: ${suite.acceptance.issue}`
-          : `  ${index + 1}. Open an issue in \`${suite.repo}\`. The errors and a link to this PR are filled in. [![Open an issue](${ISSUE_BUTTON})](${issueUrl(suite, pr, run)})${labelled ? " Then run this check again." : ""}`,
+          : `  ${index + 1}. Open an issue in \`${suite.repo}\`. The errors and a link to this PR are filled in. [![Open an issue](${ISSUE_BUTTON})](${issueUrl(suite, pr, run)})${labelled ? ` Then [run this check again](${run}).` : ""}`,
       ),
       labelled
         ? `  ${open.length + 1}. ✅ This PR has the label \`${ACCEPT_LABEL}\`.`

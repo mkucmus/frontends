@@ -45,8 +45,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      # The report reads the labels of pull requests.
+      # The report reads the labels of pull requests and the issues of the
+      # template repositories. Without `issues` the list of issues comes back
+      # empty, with no error.
       pull-requests: read
+      issues: read
     env:
       TURBO_TELEMETRY_DISABLED: 1
       DO_NOT_TRACK: 1
