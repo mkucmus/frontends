@@ -93,7 +93,7 @@ export type UseUserReturn = {
    * @param personals {@link RequestParameters<'changeProfile'>}
    * @returns
    */
-  updatePersonalInfo(
+  updateProfile(
     personals: operations["changeProfile post /account/change-profile"]["body"],
   ): Promise<void>;
   /**
@@ -285,7 +285,7 @@ export function useUser(): UseUserReturn {
     return salutations.data;
   }
 
-  async function updatePersonalInfo(
+  async function updateProfile(
     personals: operations["changeProfile post /account/change-profile"]["body"],
   ): Promise<void> {
     await apiClient.invoke("changeProfile post /account/change-profile", {
@@ -338,7 +338,7 @@ export function useUser(): UseUserReturn {
     refreshUser,
     logout,
     updateEmail,
-    updatePersonalInfo,
+    updateProfile,
     loadSalutation,
     salutation,
     loadCountry,

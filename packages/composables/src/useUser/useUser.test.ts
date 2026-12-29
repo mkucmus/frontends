@@ -310,11 +310,11 @@ describe("useUser", () => {
     expect(vm.country).toEqual({ name: "Poland", id: "2de9ecc24e" });
   });
 
-  it("updatePersonalInfo - business", async () => {
+  it("updateProfile - business", async () => {
     const { vm, injections } = useSetup(() => useUser());
     injections.apiClient.invoke.mockResolvedValue({ data: {} });
 
-    await vm.updatePersonalInfo({
+    await vm.updateProfile({
       firstName: "test",
       lastName: "test",
       salutationId: "d5e543063dd642b48ef94b02d68e5785",
@@ -339,7 +339,7 @@ describe("useUser", () => {
       }),
     );
 
-    await vm.updatePersonalInfo({
+    await vm.updateProfile({
       firstName: "test",
       lastName: "test",
       salutationId: "d5e543063dd642b48ef94b02d68e5785",
@@ -365,10 +365,10 @@ describe("useUser", () => {
     );
   });
 
-  it("updatePersonalInfo - private", async () => {
+  it("updateProfile - private", async () => {
     const { vm, injections } = useSetup(() => useUser());
     injections.apiClient.invoke.mockResolvedValue({ data: {} });
-    await vm.updatePersonalInfo({
+    await vm.updateProfile({
       firstName: "test",
       lastName: "test",
       salutationId: "d5e543063dd642b48ef94b02d68e5785",
