@@ -47,11 +47,12 @@ function main(): void {
     `${fs.readFileSync(path.join(workspace, "report.md"), "utf8")}\nRun: ${run}\n`,
   );
 
-  for (const { repo, steps } of suites) {
+  for (const { repo, steps, verified } of suites) {
     if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) continue;
     const failed = steps.filter((step) => !step.ok);
-    // The repository's own CI already says that.
-    if (failed.some((step) => step.phase === AS_IT_IS)) continue;
+    // Red on its own: the repository's own CI already says that.
+    // Not run on its own: nothing shows that the packages broke it.
+    if (!verified || failed.some((step) => step.phase === AS_IT_IS)) continue;
     const issues: { number: number; title: string }[] = JSON.parse(
       gh(
         "issue",

@@ -50,4 +50,9 @@ A pull request gets the report as one comment:
 - A second job posts it. The job that runs the code of the pull request has no write access.
 - A pull request from a fork gets no comment, because its token is read-only. Its report stays in the job summary.
 
+A run by hand takes a branch of the template repository. Use it for a template branch that follows a breaking change, and start the run on the branch of the pull request:
+
+- The template does not run as it is first. That branch needs the packages of the checkout, so on its own it is red until they are released.
+- The run does not open or close the nightly issue.
+
 The nightly run opens an issue in the template repository when the template is red with the packages of `main`. It closes the issue when the run is green again. That needs the secret `ECOSYSTEM_CI_TOKEN` with write access to the issues there.
