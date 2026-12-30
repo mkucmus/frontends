@@ -7,6 +7,7 @@ export async function test(options: RunOptions): Promise<void> {
     repo: "mkucmus/vue-starter-template",
     branch: options.branch ?? "main",
     build: "ecosystem-ci:build",
-    test: "ecosystem-ci:test",
+    // Two steps: a known type error does not stop the unit tests.
+    test: ["typecheck", "test"],
   });
 }

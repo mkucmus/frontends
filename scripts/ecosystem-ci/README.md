@@ -36,7 +36,7 @@ pnpm run ecosystem-ci vue-starter-template --from-dir ../vue-starter-template
 Add `suites/<template id>.ts`. The template repository needs:
 
 - a committed `pnpm-lock.yaml`,
-- the scripts `ecosystem-ci:build` and `ecosystem-ci:test`,
+- the scripts the suite names: `ecosystem-ci:build`, `typecheck` and `test` for the starter. Name each check on its own. A known type error then does not hide a failed unit test,
 - no `prepare`, `prepack` or `postinstall` script, when projects install it as a Nuxt layer from GitHub.
 
 ## In CI
@@ -60,14 +60,23 @@ A change may break a template on purpose. The check then passes when both are tr
 
 The comment shows which of the two is still missing. More to know:
 
-- The break stays accepted while the issue is open. So a later pull request is not blamed for a break that is already on `main`, and the nightly run opens no second issue.
-- Close the issue when the template follows. The check is strict again from then on.
+- Close the issue when the template follows. Until then its errors are known, see below.
 - Only the title counts. An issue that names the pull request in its text does not accept anything.
-- While a break is accepted, a new break of the same template is not caught.
 - Only a template that is green on its own can be accepted. A failed import check cannot.
 - An issue that is opened after the label starts nothing, because it is in another repository. Run the check again then. The comment links the run.
 - The step that writes the report reads the labels and the issues with the token of the job. The step that runs the templates has no token.
 - The job needs `pull-requests: read` and `issues: read`. Without `issues: read` GitHub answers with an empty list of issues and no error, so no break is ever accepted.
+
+### A break that is merged already
+
+A later pull request shows only what it breaks itself:
+
+- An error counts as known when an open issue for a merged, labelled pull request lists it.
+- Known errors are left out of the report. One line links the issue.
+- Only known errors left: the check passes, and there is no comment. The nightly run opens no second issue.
+- Any other error fails the check, and the button opens an issue with only the new errors.
+- The line number and versions do not matter in the comparison. The file and the message do.
+- An error that the issue does not list counts as new. Add the line to the issue to make it known.
 
 ### A template branch
 
