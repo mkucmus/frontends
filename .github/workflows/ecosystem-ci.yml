@@ -3,7 +3,8 @@
 # comment, with a link that opens an issue in the template repository.
 #
 # A break that is wanted passes: the PR has the label accept-template-break,
-# and an open issue in the template repository links the PR.
+# and an open issue in the template repository links the PR. After the merge the
+# errors in that issue are known, and a later PR shows only its own.
 name: Ecosystem CI
 
 on:
