@@ -12,7 +12,6 @@ describe("helpers - test global API", () => {
         "buildCdnImageUrl": [Function],
         "buildUrlPrefix": [Function],
         "canUseQuoteActions": [Function],
-        "downloadFile": [Function],
         "encodeUrlPath": [Function],
         "excludeRootCategory": [Function],
         "generateCdnSrcSet": [Function],
@@ -73,6 +72,7 @@ describe("helpers - test global API", () => {
         "normalizePath": [Function],
         "relativeUrlSlash": [Function],
         "resolveCmsNavigationUrl": [Function],
+        "saveFile": [Function],
         "urlIsAbsolute": [Function],
       }
     `);

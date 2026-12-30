@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { downloadFile } from "./downloadFile";
+import { saveFile } from "./downloadFile";
 
-describe("downloadFile", () => {
+describe("saveFile", () => {
   it("should create a download link with the correct file URL and name", () => {
     // Mock the required DOM elements and functions
     const createElementSpy = vi.spyOn(document, "createElement");
@@ -14,8 +14,8 @@ describe("downloadFile", () => {
     const file = new Blob(["test"], { type: "text/plain" });
     const name = "test.txt";
 
-    // Call the downloadFile function
-    downloadFile(file, name);
+    // Call the saveFile function
+    saveFile(file, name);
 
     // Assertions
     expect(createElementSpy).toHaveBeenCalledWith("a");
