@@ -46,16 +46,24 @@ export type Step = {
   ok: boolean;
   seconds: number;
   tail: string;
+  /** The lines of a failed step that say what broke. */
+  errors: string[];
 };
 
-/** Is a break of a template wanted? Both parts make it accepted. */
+/** Is the break of this PR wanted? Both parts make it accepted. */
 export type Acceptance = {
-  /** The PR that decides, as `owner/name#123`: the one of this run, or a merged one. */
-  pr: string;
   /** An open issue in the template repository that links that PR. */
   issue?: string;
-  /** That PR has the label. */
+  /** The PR has the label. */
   label: boolean;
+};
+
+/** A break that is merged already. The issue in the template repository lists its errors. */
+export type KnownBreak = {
+  /** The merged PR, as `owner/name#123`. */
+  pr: string;
+  issue: string;
+  errors: string[];
 };
 
 export type Suite = {
@@ -65,6 +73,8 @@ export type Suite = {
   verified?: boolean;
   /** Set by the report for a template that the packages break. */
   acceptance?: Acceptance;
+  /** Set by the report. No later run is blamed for these. */
+  known?: KnownBreak[];
   steps: Step[];
 };
 
@@ -84,6 +94,9 @@ export const ACCEPT_LABEL = "accept-template-break";
 
 /** GitHub takes 65536 characters in a comment or an issue body. */
 const REPORT_LIMIT = 50_000;
+
+/** GitHub refuses a link of more than about 8000 characters. */
+const ISSUE_LINK_LIMIT = 5_000;
 
 /** A static image, so no repository name goes to the badge service. */
 const ISSUE_BUTTON =
@@ -120,7 +133,7 @@ export function gh(...args: string[]): string {
 export function sh(
   command: string,
   cwd: string,
-): Promise<Pick<Step, "ok" | "seconds" | "tail">> {
+): Promise<Pick<Step, "ok" | "seconds" | "tail" | "errors">> {
   const started = Date.now();
   console.log(inActions ? `::group::${command}` : `\n$ ${command}  (${cwd})`);
   return new Promise((resolve) => {
@@ -139,21 +152,19 @@ export function sh(
     let output = "";
     const keep = (chunk: Buffer | string) => {
       process.stdout.write(chunk);
-      output = (output + chunk.toString()).slice(-20_000);
+      output = (output + chunk.toString()).slice(-1_000_000);
     };
     let finished = false;
     const done = (ok: boolean) => {
       if (finished) return;
       finished = true;
       if (inActions) console.log("::endgroup::");
+      const text = stripVTControlCharacters(output).trim();
       resolve({
         ok,
         seconds: Math.round((Date.now() - started) / 100) / 10,
-        tail: stripVTControlCharacters(output)
-          .trim()
-          .split("\n")
-          .slice(-60)
-          .join("\n"),
+        tail: text.split("\n").slice(-60).join("\n"),
+        errors: ok ? [] : errorLines(text),
       });
     };
     child.stdout.on("data", keep);
@@ -260,6 +271,7 @@ export function copiesStep(
     ok: problems.length === 0,
     seconds: 0,
     tail: problems.join("\n"),
+    errors: problems,
   };
 }
 
@@ -431,8 +443,57 @@ export async function importPackages(options: RunOptions): Promise<void> {
   }
 }
 
+/** The lines of an output that say what broke. Never empty. */
+function errorLines(output: string): string[] {
+  const lines = [
+    ...new Set(
+      output
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean),
+    ),
+  ];
+  const errors = lines.filter(
+    (line) =>
+      /error|\bFAIL\b|ERR_|^\[[A-Z]+_[A-Z_]+\]/i.test(line) &&
+      !/^at |\bBuild failed\b/.test(line),
+  );
+  const found = errors.length ? errors : lines.slice(-5);
+  return found.length
+    ? found.map((line) => line.slice(0, 240))
+    : ["It failed with no output."];
+}
+
+/** An error without its position and versions: they change, the error does not. */
+const errorKey = (line: string) =>
+  line
+    .trim()
+    .replace(/\(\d+,\d+\)|:\d+:\d+|\d+\.\d+\.\d+/g, "")
+    .slice(0, 200);
+
+/** Is this line an error of a break that is merged already? */
+function isKnown(suite: Suite, line: string): boolean {
+  return !!suite.known?.some(({ errors }) => errors.includes(errorKey(line)));
+}
+
+/** The failed steps, each with only the errors that no known break explains. */
+export function newFailures(suite: Suite): Step[] {
+  return suite.steps
+    .filter((step) => !step.ok)
+    .map((step) => ({
+      ...step,
+      errors: step.errors.filter((line) => !isKnown(suite, line)),
+      tail: step.tail
+        .split("\n")
+        .filter((line) => !isKnown(suite, line))
+        .join("\n"),
+    }))
+    .filter((step) => step.errors.length);
+}
+
+/** Nothing failed, apart from breaks that are merged already. */
 export function isGreen(suite: Suite): boolean {
-  return suite.steps.every((step) => step.ok);
+  return !newFailures(suite).length;
 }
 
 /** The break is wanted: a labelled PR, and an open issue that links it. */
@@ -442,23 +503,7 @@ export function isAccepted(suite: Suite): boolean {
 
 const passes = (suite: Suite) => isGreen(suite) || isAccepted(suite);
 
-/** The lines of a failed step that say what broke. */
-function errorLines(step: Step, max = 10): string[] {
-  const lines = [
-    ...new Set(
-      step.tail
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean),
-    ),
-  ];
-  const errors = lines.filter((line) => /error|\bFAIL\b|ERR_/i.test(line));
-  return (errors.length ? errors : lines.slice(-5))
-    .slice(0, max)
-    .map((line) => line.slice(0, 240));
-}
-
-/** Green on its own and red with the packages: the change broke it. */
+/** Green on its own and red with the packages. */
 function brokenByPackages(suite: Suite): boolean {
   return (
     /^[\w.-]+\/[\w.-]+$/.test(suite.repo ?? "") &&
@@ -472,29 +517,34 @@ function brokenByPackages(suite: Suite): boolean {
  * A break is wanted when a PR has the label and the template repository has an
  * open issue for that PR. The title of the issue names the PR, as the button in
  * the comment writes it. A mention in a text does not count: a bug report may
- * name an old PR. The PR is the one of this run, or a merged one: then the
- * break is on the base branch, and no later PR caused it.
+ * name an old PR.
+ *
+ * `own` is the PR of this run. The others count when they are merged: then the
+ * break is on the base branch, and the errors in the issue are known.
  */
-export function findAcceptance(
+export function findBreaks(
   repo: string,
   source: string,
   own?: number,
-): Acceptance | undefined {
-  const linked = new Map<number, string>();
+): { acceptance?: Acceptance; known: KnownBreak[] } {
+  const linked: { number: number; issue: string; errors: string[] }[] = [];
   const issues = gh(
     "api",
     `repos/${repo}/issues?state=open&per_page=100`,
     "--paginate",
     "--jq",
-    ".[] | select(.pull_request | not) | [.html_url, .title] | @json",
+    ".[] | select(.pull_request | not) | [.html_url, .title, .body] | @json",
   );
   for (const line of issues.split("\n").filter(Boolean)) {
-    const [url, title]: string[] = JSON.parse(line);
+    const [issue, title, body]: [string, string, string | null] =
+      JSON.parse(line);
     const prefix = `${ISSUE_TITLE} ${source}#`;
     const number = title.startsWith(prefix)
       ? Number(/^\d+/.exec(title.slice(prefix.length))?.[0])
       : 0;
-    if (number && !linked.has(number)) linked.set(number, url);
+    if (!number) continue;
+    const errors = (body ?? "").split("\n").map(errorKey).filter(Boolean);
+    linked.push({ number, issue, errors });
   }
   const pull = (number: number) => {
     const [merged, labels]: [boolean, string[]] = JSON.parse(
@@ -507,25 +557,39 @@ export function findAcceptance(
     );
     return { merged, label: labels.includes(ACCEPT_LABEL) };
   };
-  const mine: Acceptance | undefined = own
-    ? { pr: `${source}#${own}`, issue: linked.get(own), label: pull(own).label }
-    : undefined;
-  if (mine?.issue && mine.label) return mine;
-  for (const [number, issue] of [...linked].slice(0, 20)) {
+  const known: KnownBreak[] = [];
+  for (const { number, issue, errors } of linked.slice(0, 20)) {
     if (number === own) continue;
     try {
       const { merged, label } = pull(number);
-      if (merged && label) return { pr: `${source}#${number}`, issue, label };
+      if (merged && label)
+        known.push({ pr: `${source}#${number}`, issue, errors });
     } catch {
       // The number is an issue, not a pull request.
     }
   }
-  return mine;
+  return {
+    acceptance: own
+      ? {
+          issue: linked.find(({ number }) => number === own)?.issue,
+          label: pull(own).label,
+        }
+      : undefined,
+    known,
+  };
+}
+
+/** As many errors as fit in a link. */
+function fitting(errors: Iterable<string>): string[] {
+  let size = 0;
+  return [...errors].filter(
+    (line) => (size += encodeURIComponent(line).length) < ISSUE_LINK_LIMIT,
+  );
 }
 
 /** A link that opens a filled-in issue in the template repository. */
 function issueUrl(suite: Suite, pr: PullRequest, run: string): string {
-  const failed = suite.steps.filter((step) => !step.ok);
+  const failed = newFailures(suite);
   const body = [
     "### Problem",
     "",
@@ -536,7 +600,7 @@ function issueUrl(suite: Suite, pr: PullRequest, run: string): string {
     "### Errors",
     "",
     "```text",
-    ...failed.flatMap((step) => errorLines(step)).slice(0, 10),
+    ...fitting(new Set(failed.flatMap((step) => step.errors))),
     "```",
   ].join("\n");
   const query = new URLSearchParams({
@@ -552,7 +616,10 @@ function renderStep(step: Step): string {
     `\`${step.name}\` failed:`,
     "",
     "````text",
-    ...errorLines(step),
+    ...step.errors.slice(0, 10),
+    ...(step.errors.length > 10
+      ? [`... and ${step.errors.length - 10} more`]
+      : []),
     "````",
     "",
     "<details><summary>End of the output</summary>",
@@ -565,11 +632,11 @@ function renderStep(step: Step): string {
   ].join("\n");
 }
 
-/** The result table, and what failed in each suite. `own` is the PR of the run. */
-function renderResults(source: string, own?: string): string[] {
+/** The result table, and what failed in each suite. */
+function renderResults(source: string): string[] {
   const cell = (suite: Suite, phase: string) => {
     const steps = suite.steps.filter((step) => step.phase === phase);
-    const failed = steps.filter((step) => !step.ok);
+    const failed = newFailures(suite).filter((step) => step.phase === phase);
     if (failed.length) {
       return `❌ ${failed.map((step) => `\`${step.name}\``).join(", ")}${isAccepted(suite) ? " (accepted)" : ""}`;
     }
@@ -577,8 +644,11 @@ function renderResults(source: string, own?: string): string[] {
     return skipped ? "not run" : "✅";
   };
   let title = "❌ Ecosystem CI: failed";
-  if (suites.every(isGreen)) title = "✅ Ecosystem CI: passed";
-  else if (suites.every(passes)) title = "⚠️ Ecosystem CI: accepted break";
+  if (suites.every(isGreen)) {
+    title = suites.some((suite) => suite.known?.length)
+      ? "✅ Ecosystem CI: no new break"
+      : "✅ Ecosystem CI: passed";
+  } else if (suites.every(passes)) title = "⚠️ Ecosystem CI: accepted break";
   const lines = [`## ${title}`, ""];
   const templates = suites.filter((suite) => suite.repo);
   if (templates.length) {
@@ -604,8 +674,17 @@ function renderResults(source: string, own?: string): string[] {
     );
   }
 
+  for (const { name, known } of suites) {
+    if (!known?.length) continue;
+    const links = known.map(({ pr, issue }) => `${issue} (from ${pr})`);
+    lines.push(
+      `ℹ️ ${name} has a break that is merged already, so it is not shown here: ${links.join(", ")}.`,
+      "",
+    );
+  }
+
   const blocks = suites.flatMap((suite) => {
-    const failed = suite.steps.filter((step) => !step.ok);
+    const failed = newFailures(suite);
     if (!failed.length) return [];
     let verdict = `Green on its own, red with the packages of ${source}.`;
     if (failed[0].phase === AS_IT_IS) {
@@ -613,9 +692,8 @@ function renderResults(source: string, own?: string): string[] {
     } else if (!suite.verified) {
       verdict = `Red with the packages of ${source}. It did not run on its own first.`;
     }
-    if (suite.acceptance && isAccepted(suite)) {
-      const { pr, issue } = suite.acceptance;
-      verdict += `\n\nAccepted while ${issue} is open: ${pr === own ? "this PR" : pr} has the label \`${ACCEPT_LABEL}\`.`;
+    if (isAccepted(suite)) {
+      verdict += `\n\nAccepted while ${suite.acceptance?.issue} is open: this PR has the label \`${ACCEPT_LABEL}\`.`;
     }
     const heading = suite.repo
       ? `### ${suite.name}\n\n${verdict}`
@@ -650,14 +728,13 @@ function renderPackages(packages: Packages): string {
 
 /**
  * The run in the shape of a job summary or an issue body. `source` says where
- * the packages come from, such as "this PR". `own` is the PR of the run.
+ * the packages come from, such as "this PR".
  */
 export function renderReport(
   packages: Packages,
   source = "this checkout",
-  own?: string,
 ): string {
-  return `${[...renderResults(source, own), renderPackages(packages)].join("\n")}\n`;
+  return `${[...renderResults(source), renderPackages(packages)].join("\n")}\n`;
 }
 
 /** The report as a PR comment: what broke, and what to do about it. */
@@ -666,7 +743,7 @@ export function renderComment(
   pr: PullRequest,
   run: string,
 ): string {
-  const lines = [COMMENT_MARKER, ...renderResults("this PR", pr.ref)];
+  const lines = [COMMENT_MARKER, ...renderResults("this PR")];
   const open = suites.filter(
     (suite) => brokenByPackages(suite) && !isAccepted(suite),
   );
@@ -727,14 +804,21 @@ export function report(workspace: string): number {
   const repository = process.env.GITHUB_REPOSITORY;
   for (const suite of suites) {
     delete suite.acceptance;
+    delete suite.known;
     if (!process.env.GH_TOKEN || !repository || !brokenByPackages(suite)) {
       continue;
     }
     try {
-      suite.acceptance = findAcceptance(
+      const { acceptance, known } = findBreaks(
         suite.repo as string,
         repository,
         pr?.number,
+      );
+      suite.acceptance = acceptance;
+      // Only the ones this run ran into.
+      const errors = suite.steps.flatMap((step) => step.errors.map(errorKey));
+      suite.known = known.filter((other) =>
+        other.errors.some((error) => errors.includes(error)),
       );
     } catch (error) {
       console.warn(
@@ -745,7 +829,7 @@ export function report(workspace: string): number {
 
   const ref = process.env.GITHUB_REF_NAME;
   const source = pr ? "this PR" : ref ? `\`${ref}\`` : undefined;
-  const text = renderReport(packages, source, pr?.ref);
+  const text = renderReport(packages, source);
   fs.writeFileSync(path.join(workspace, "report.md"), text);
   fs.writeFileSync(file, JSON.stringify({ packages, suites }, null, 2));
   if (process.env.GITHUB_STEP_SUMMARY) {

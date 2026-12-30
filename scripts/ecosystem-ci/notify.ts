@@ -5,7 +5,7 @@ import {
   AS_IT_IS,
   defaultWorkspace,
   gh,
-  isAccepted,
+  newFailures,
   type Suite,
 } from "./utils";
 
@@ -45,13 +45,13 @@ function main(): void {
   );
 
   for (const suite of suites) {
-    const { repo, steps, verified } = suite;
+    const { repo, known, verified } = suite;
     if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) continue;
-    if (isAccepted(suite)) {
-      console.log(`${repo}: ${suite.acceptance?.issue} tracks the break.`);
+    const failed = newFailures(suite);
+    if (known?.length && !failed.length) {
+      console.log(`${repo}: no new break. ${known[0].issue} is still open.`);
       continue;
     }
-    const failed = steps.filter((step) => !step.ok);
     // Red on its own: the repository's own CI already says that.
     // Not run on its own: nothing shows that the packages broke it.
     if (!verified || failed.some((step) => step.phase === AS_IT_IS)) continue;
